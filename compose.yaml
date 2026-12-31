@@ -1,0 +1,44 @@
+name: bloom-filter-lab
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    ports:
+      - "127.0.0.1:${PG_PORT:-5502}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-app}"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app}
+      EXPECTED_ELEMENTS: ${EXPECTED_ELEMENTS:-1000000}
+      FALSE_POSITIVE_RATE: ${FALSE_POSITIVE_RATE:-0.01}
+      VIZ_DIR: /srv/viz
+      RUST_LOG: info
+    ports:
+      - "127.0.0.1:8002:8002"
+    volumes:
+      - ./viz:/srv/viz
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The slim image has bash but no curl: send a raw HTTP GET and require a 200 status line.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8002 && printf 'GET /api/init-status HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

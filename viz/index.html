@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BloomLab: probabilistic membership on 1M usernames</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!-- Controls: always in reach -->
+  <header class="dock" id="dock">
+    <hgroup class="wordmark">
+      <h1>Bloom<span>Lab</span></h1>
+      <p>Probabilistic membership on <span class="num">1M</span> usernames</p>
+    </hgroup>
+    <form class="lookup" id="lookup" autocomplete="off">
+      <label class="namebox">Name to check
+        <input name="username" type="text" maxlength="128" spellcheck="false" placeholder="try user_000001">
+      </label>
+      <button class="pill lead">Check</button>
+      <button class="pill" type="button" data-do="add">Add</button>
+      <i class="divider" aria-hidden="true"></i>
+      <button class="pill dashed" type="button" data-do="stored">Stored name</button>
+      <button class="pill dashed" type="button" data-do="unused">Unused name</button>
+      <button class="pill dashed" type="button" data-do="hunt">Hunt false positive</button>
+      <button class="pill dashed" type="button" data-do="clear">Clear view</button>
+    </form>
+  </header>
+
+  <div id="startup" class="startup" role="status">
+    <span id="startup-note">Asking the server how far it is…</span>
+    <progress id="startup-bar" max="1" value="0" aria-label="Start-up progress"></progress>
+  </div>
+
+  <!-- The whole filter: a name is a terminus, its k positions are stops on the 0..m line -->
+  <section class="map" aria-label="Route map of the whole filter">
+    <div class="map-head">
+      <p class="thesis">
+        One name calls <b>k</b> bits. <span class="z">Any <span class="num">0</span></span> means it was never added.
+        <span class="o">All <span class="num">1</span>s</span> only means <em>maybe</em>, so the database decides.
+      </p>
+      <ul class="legend" aria-label="Legend">
+        <li><i class="sw s0"></i><span class="num">0</span> unset</li>
+        <li><i class="sw s1"></i><span class="num">1</span> set</li>
+        <li><i class="sw si"></i>inspecting</li>
+        <li><i class="sw sz"></i>zero found</li>
+        <li><i class="sw sj"></i>just set</li>
+      </ul>
+    </div>
+    <div class="map-body">
+      <div class="terminus">
+        <span class="terminus-dot" aria-hidden="true"></span>
+        <span class="terminus-name" id="terminus-name">no name yet</span>
+      </div>
+      <div class="map-track" id="map-track">
+        <svg class="routes" id="routes" aria-hidden="true"></svg>
+        <div class="ruler" id="ruler" aria-label="Positions across the whole filter">
+          <div class="ruler-window" id="ruler-window"></div>
+        </div>
+        <div class="ruler-scale"><span>0</span><span>¼</span><span>½</span><span>¾</span><span id="ruler-end">m</span></div>
+      </div>
+    </div>
+    <p class="map-caption">The whole filter, <span class="num" id="ruler-total">…</span> bits. Each ball is one called bit; the yellow band is the window shown below.</p>
+  </section>
+
+  <main class="layout">
+    <!-- Execution pipeline: six stations on one line -->
+    <section class="pipeline" aria-labelledby="steps-title">
+      <div class="sheet">
+        <div class="replay" id="replay" hidden>
+          <div class="replay-controls">
+            <button type="button" class="icon-btn" id="replay-prev" aria-label="Previous step"></button>
+            <button type="button" class="icon-btn play" id="replay-play" aria-label="Play"></button>
+            <button type="button" class="icon-btn" id="replay-next" aria-label="Next step"></button>
+            <input type="range" id="replay-range" min="0" max="0" value="0" step="1" aria-label="Replay step">
+            <span class="replay-step" id="replay-step"></span>
+          </div>
+          <p class="replay-caption" id="replay-caption"></p>
+        </div>
+        <h2 class="sr-only" id="steps-title">Execution pipeline</h2>
+        <ol class="stages">
+          <li class="stage" data-stage="1">
+            <div class="stage-head"><span class="stage-n">1</span><h3>Input</h3></div>
+            <div class="stage-body"><p class="idle"></p></div>
+          </li>
+          <li class="stage" data-stage="2">
+            <div class="stage-head"><span class="stage-n">2</span><h3>Hashing</h3><span class="aside">SHA-<span class="num">256</span> → two <span class="num">64</span>-bit numbers</span></div>
+            <div class="stage-body"></div>
+          </li>
+          <li class="stage" data-stage="3">
+            <div class="stage-head"><span class="stage-n">3</span><h3>Bit positions</h3><span class="aside">double hashing</span></div>
+            <div class="stage-body"></div>
+          </li>
+          <li class="stage" data-stage="4">
+            <div class="stage-head"><span class="stage-n">4</span><h3>Bit check</h3><span class="aside">stop at the first <span class="num">0</span></span></div>
+            <div class="stage-body"></div>
+          </li>
+          <li class="stage" data-stage="5">
+            <div class="stage-head"><span class="stage-n">5</span><h3>Database</h3><span class="aside">only when every bit is <span class="num">1</span></span></div>
+            <div class="stage-body"></div>
+          </li>
+          <li class="stage" data-stage="6">
+            <div class="stage-head"><span class="stage-n">6</span><h3>Result</h3></div>
+            <div class="stage-body">
+              <div id="stamp" class="badge" hidden></div>
+              <p id="why" class="explain"></p>
+              <p id="timing" class="note"></p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- The card: the bit window, then the facts and metrics -->
+    <aside class="array" aria-label="Bit window and figures">
+      <figure class="bitcard">
+        <figcaption class="range-line">Showing bits <b id="from">0</b>–<b id="to">0</b> of <b id="size">0</b></figcaption>
+        <div class="dotfield">
+          <canvas id="dots" role="img" aria-label="16,000-bit window of the filter, one dot per bit"></canvas>
+        </div>
+        <p class="tally-line"><b id="ones">…</b> bits set (<b id="fill">…</b>%) · Called: <b id="called">none</b></p>
+        <nav class="pan" aria-label="Move the bit window">
+          <button class="pill dashed" type="button" data-do="lower"><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4 6 8l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Lower bits</button>
+          <button class="pill dashed" type="button" data-do="hop">Next called bit</button>
+          <button class="pill dashed" type="button" data-do="higher">Higher bits<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </nav>
+        <p class="note">A sliding window over the real <span class="num">9.6M</span>-bit filter.</p>
+      </figure>
+
+      <div class="facts">
+        <section>
+          <h2 class="card-title">The filter</h2>
+          <dl class="meta">
+            <dt>Database records</dt><dd data-fact="rows">…</dd>
+            <dt>Capacity (n)</dt><dd data-fact="n">…</dd>
+            <dt>Bits (m)</dt><dd data-fact="m">…</dd>
+            <dt>Hash functions (k)</dt><dd data-fact="k">…</dd>
+            <dt>Target false-positive rate</dt><dd data-fact="p">…</dd>
+          </dl>
+          <p class="formula small">m = ⌈−n·ln p / (ln 2)²⌉<br>k = round(m/n · ln 2)</p>
+        </section>
+        <section>
+          <h2 class="card-title">Live metrics</h2>
+          <dl class="tallies" id="tallies"></dl>
+          <button class="pill wide" type="button" data-do="time">Time both paths</button>
+          <div id="race" class="bench" hidden></div>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>
